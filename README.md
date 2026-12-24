@@ -1,4 +1,25 @@
-# Universal Open-Source Verification Adapter SDK
+# Chan Ka Kui · Verification Adapter SDK
+
+**Connect one verification workflow to different providers and give operators a place to review it.**
+
+![Identity operations console showing health, routes, attempts, reconciliation and audit tabs](docs/screenshots/overview.png)
+
+*The exported OperationsConsole component with local sample health records. No provider was contacted.*
+
+[Quickstart](#quickstart) · [Packages](#packages) · [Examples](#examples) · [Boundaries](docs/NOT_COMPLIANCE.md)
+
+## Pick your first integration
+
+| Goal | Start here | What to test |
+| --- | --- | --- |
+| Gate a sensitive action in an existing product | [Protected action](examples/protected-action) | Keep it blocked while a decision is pending. Read the final state from the server. |
+| Let a customer resume a check | [React launcher](examples/react-launcher) | Exercise interruption, refresh and review states with demo data. |
+| Add a different provider | [Fourth provider example](examples/fourth-provider) | Run adapter conformance tests against the common contract. |
+| Investigate a stalled session | [Operations console](packages/verification-react/src/operations) | Compare provider health, route, attempt and review history before intervening. |
+
+For a first pass, use the local examples and synthetic identities. Browser components display a status. The host service owns the decision about whether a protected action can proceed. Keep launch secrets in memory and out of screenshots and logs.
+
+### What the SDK includes
 
 MIT-licensed, **self-hosted** verification adapter contracts, CLI, and
 conformance kit. Hosts talk to Stripe Identity, Persona, Plaid Identity
@@ -37,8 +58,8 @@ Core and server packages have no React or vendor-browser dependency. The core pa
 ## Quickstart
 
 ```bash
-git clone https://github.com/splitintech/verification-adapter-sdk.git
-cd verification-adapter-sdk
+git clone https://github.com/splitintech/chan-ka-kui.git
+cd chan-ka-kui
 npm install
 npm test
 npx splitin-verification init --cwd /tmp/verification-sandbox
@@ -94,4 +115,4 @@ The hosted playground is isolated from customer verification, onboarding and pay
 
 ## Standalone repository
 
-This product is maintained at [verification-adapter-sdk](https://github.com/splitintech/verification-adapter-sdk). Clone this repository and run the documented setup from its root. The npm/package and API identities are preserved. See [migration provenance](docs/migration.md) and [contributing](CONTRIBUTING.md). See [release setup](docs/repository-release.md); publishing starts disabled pending external configuration.
+This product is maintained at [verification-adapter-sdk](https://github.com/splitintech/chan-ka-kui). Clone this repository and run the documented setup from its root. The npm/package and API identities are preserved. See [migration provenance](docs/migration.md) and [contributing](CONTRIBUTING.md). See [release setup](docs/repository-release.md); publishing starts disabled pending external configuration.
