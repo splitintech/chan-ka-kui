@@ -63,7 +63,7 @@ export const employeeCheckManifest = defineProviderManifest({
     browserSecretPersistence: false,
     governmentIdentifierPersistence: false,
   },
-  retry: { sameResourceWhenResumable: true, newAttemptAfterTerminal: true },
+  retry: { sameResourceWhenResumable: false, newAttemptAfterTerminal: true },
   cancellation: { supported: true, terminal: true },
   redaction: { supported: true, asynchronous: false },
   apiHosts: ['127.0.0.1'],

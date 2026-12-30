@@ -21,6 +21,7 @@ async function main(): Promise<void> {
   for (const outcome of ['processing', 'verified', 'declined'] as const) {
     const adapter = new EmployeeCheckAdapter(runtime, outcome);
     assert.equal(adapter.manifest.webhook.protocol, 'none');
+    assert.equal(adapter.manifest.retry.sameResourceWhenResumable, false);
     const results = await runAdapterConformance(adapter, command);
     for (const result of results) {
       assert.ok(result.passed, `${outcome} ${result.name} ${result.detail ?? ''}`);
