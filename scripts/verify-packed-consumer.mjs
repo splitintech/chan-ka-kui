@@ -37,9 +37,15 @@ try {
     import { createRequire } from 'node:module';
     import { readFileSync } from 'node:fs';
     const require = createRequire(import.meta.url);
+    const repository = 'https://github.com/splitintech/chan-ka-kui';
     for (const name of ${JSON.stringify(packages)}) {
       const manifest = JSON.parse(readFileSync('node_modules/@splitin/' + name + '/package.json', 'utf8'));
+      assert.equal(manifest.name, '@splitin/' + name);
       assert.equal(manifest.version, '0.1.0-beta.1');
+      assert.equal(manifest.repository.url, 'git+' + repository + '.git');
+      assert.equal(manifest.repository.directory, 'packages/' + name);
+      assert.equal(manifest.bugs.url, repository + '/issues');
+      assert.equal(manifest.homepage, repository + '/tree/main/packages/' + name + '#readme');
       for (const [key, conditions] of Object.entries(manifest.exports)) {
         const entry = manifest.name + key.slice(1);
         if (conditions.import && !entry.endsWith('.css')) await import(entry);
@@ -51,7 +57,7 @@ try {
   run(join(consumer, 'node_modules', '.bin', 'splitin-verification'), ['init']);
   run(join(consumer, 'node_modules', '.bin', 'splitin-verification'), ['config', 'validate']);
   run(join(consumer, 'node_modules', '.bin', 'splitin-verification'), ['provider', 'conformance']);
-  console.log(`Clean package installation, public imports and CLI verified for ${packages.length} packages.`);
+  console.log(`Clean installation, provenance metadata, public imports and CLI verified for ${packages.length} packages.`);
 
   if (process.env.VERIFICATION_WORKFLOW_DATABASE_URL) {
     cpSync(join(root, 'scripts', 'fixtures', 'verification-host.mjs'), join(consumer, 'host.mjs'));

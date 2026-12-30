@@ -13,11 +13,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/splitintech/verification-adapter-sdk.git",
+    "url": "git+https://github.com/splitintech/chan-ka-kui.git",
     "directory": "examples/protected-action"
   },
   "bugs": {
-    "url": "https://github.com/splitintech/verification-adapter-sdk/issues"
+    "url": "https://github.com/splitintech/chan-ka-kui/issues"
   },
-  "homepage": "https://github.com/splitintech/verification-adapter-sdk/tree/main/examples/protected-action#readme"
+  "homepage": "https://github.com/splitintech/chan-ka-kui/tree/main/examples/protected-action#readme"
 }

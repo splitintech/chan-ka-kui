@@ -54,10 +54,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/splitintech/verification-adapter-sdk.git"
+    "url": "git+https://github.com/splitintech/chan-ka-kui.git"
   },
   "bugs": {
-    "url": "https://github.com/splitintech/verification-adapter-sdk/issues"
+    "url": "https://github.com/splitintech/chan-ka-kui/issues"
   },
-  "homepage": "https://github.com/splitintech/verification-adapter-sdk#readme"
+  "homepage": "https://github.com/splitintech/chan-ka-kui#readme"
 }

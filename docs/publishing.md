@@ -1,8 +1,8 @@
 # Publishing
 
-See [repository release setup](repository-release.md) before enabling publishing. Configure npm trusted publishing for repository `splitintech/verification-adapter-sdk` and workflow `verification-adapter-sdk-publish.yml` for each public workspace package. Preserve package names and publish a new version only when intended. No npm token is required.
+See [repository release setup](repository-release.md) before enabling publishing. Configure npm trusted publishing with owner `splitintech`, repository `chan-ka-kui`, and workflow file `verification-adapter-sdk-publish.yml` for each public workspace package. The packaged `repository.url` uses `git+https://github.com/splitintech/chan-ka-kui.git` to match the GitHub workflow identity for npm provenance. Preserve the `@splitin` scope and existing package names.
 
-From the standalone repository root, after tests, build and packed-consumer checks pass, create a signed tag matching the package version:
+Run `npm run release:verify` and `npm run pack:consumer` after the build to check source and installed package metadata. When npm trusted publishing has been configured and the release is authorized, create a signed tag matching the package version from the standalone repository root.
 
 ```bash
 version=$(node -p "require('./package.json').version")
