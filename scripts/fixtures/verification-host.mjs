@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { clearTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
 import { createFakeAdapterForScenario, ProviderError } from '@splitin/verification-adapter-sdk';
@@ -81,6 +83,7 @@ let secondPool;
 let server;
 let chrome;
 let chromeExit;
+let chromeProfile;
 let handler;
 let workerHandler;
 let browserResult;
@@ -244,10 +247,14 @@ try {
   assert.equal((await action('alice')).allowed, false);
 
   if (chromePath) {
+    chromeProfile = await mkdtemp(join(tmpdir(), 'verification-chrome-'));
     chromeExit = new Promise((resolve, reject) => {
       const query = new URLSearchParams({ alice: retry.attemptId, bob: bob.attemptId });
       chrome = spawn(chromePath, ['--headless=new', '--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking',
-        `--user-data-dir=${join(process.cwd(), 'chrome-profile')}`, `${origin}/browser?${query}`], { stdio: 'ignore' });
+        '--disable-breakpad', '--disable-crash-reporter', '--remote-debugging-pipe',
+        `--user-data-dir=${chromeProfile}`, `${origin}/browser?${query}`], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+      chrome.stdio[3].on('error', () => chrome.kill());
+      chrome.stdio[4].resume();
       chrome.once('error', reject);
       chrome.once('exit', (code) => resolve({ error: `Chrome exited (${code}) before reporting.` }));
     });
@@ -274,7 +281,22 @@ try {
   assert.ok((await request('/v1/admin/audit', 'approver')).audit.some((row) => row.operation === 'review.decide'));
   console.log('Account ownership, operator history, manual approval and decision expiry verified over HTTP.');
 } finally {
-  chrome?.kill();
   server?.close();
-  await Promise.all([pool.end(), secondPool?.end(), chromeExit?.catch(() => undefined)]);
+  const closed = Promise.all([pool.end(), secondPool?.end()]);
+  if (chrome?.pid && chrome.exitCode === null && chrome.signalCode === null) {
+    const force = setTimeout(() => chrome.kill('SIGKILL'), 5_000);
+    try {
+      chrome.stdio[3].end(`${JSON.stringify({ id: 1, method: 'Browser.close' })}\0`);
+      await chromeExit;
+    } finally {
+      clearTimeout(force);
+    }
+  }
+  if (chromeProfile) {
+    await rm(chromeProfile, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 }).catch((error) => {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EBUSY') throw error;
+      console.warn(`Chrome still holds its disposable profile at ${chromeProfile}.`);
+    });
+  }
+  await closed;
 }
