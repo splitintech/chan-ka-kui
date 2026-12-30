@@ -87,6 +87,11 @@ export interface VerificationPlatform {
     routes(actor: ActorContext): Promise<unknown>;
     circuits(actor: ActorContext): Promise<unknown>;
     attempts(actor: ActorContext): Promise<unknown>;
+    reviewSnapshot?(actor: ActorContext): Promise<{
+      appeals: Awaited<ReturnType<VerificationStore['listAppeals']>>;
+      proposals: Awaited<ReturnType<VerificationStore['listManualDecisionProposals']>>;
+      policies: Awaited<ReturnType<VerificationStore['listPolicyVersions']>>;
+    }>;
     audit(actor: ActorContext): Promise<unknown>;
     proposeRoute(actor: ActorContext, input: { route: Omit<RouteRecord, 'lifecycle' | 'approvedByActorId' | 'approvedAt' | 'activatedAt'>; reason: string }): Promise<{ requestId: string }>;
     approveRoute(actor: ActorContext, requestId: string, reason: string): Promise<{ routeId: string }>;
@@ -107,7 +112,7 @@ export interface VerificationPlatform {
   evaluateProtectedAction(actor: ActorContext, command: ProtectedActionCommand): Promise<ProtectedActionResult>;
   workers: {
     claim(actor: ActorContext, input?: { workerId?: string; kinds?: JobRecord['kind'][]; limit?: number }): Promise<JobRecord[]>;
-    process(actor: ActorContext, job: JobRecord | { id: string }): Promise<{ processed: boolean; disposition: string }>;
+    process(actor: ActorContext, job: JobRecord | { id: string; leaseId?: string }): Promise<{ processed: boolean; disposition: string }>;
     scheduleReconciliation(actor: ActorContext): Promise<{ enqueued: number }>;
   };
 }
@@ -244,12 +249,12 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
     };
   }
 
-  async function persistDecision(attempt: AttemptRecord) {
+  async function persistDecision(tx: VerificationStore, attempt: AttemptRecord) {
     if (attempt.canonicalStatus !== 'verified') return;
-    const existing = await store.getValidDecision(attempt.tenantKey, attempt.subjectHash, attempt.packageCode, now());
+    const existing = await tx.getValidDecision(attempt.tenantKey, attempt.subjectHash, attempt.packageCode, now());
     if (existing) return;
     const ttl = (runtime.defaultDecisionTtlSeconds ?? 365 * 24 * 3600) * 1000;
-    await store.insertDecision({
+    await tx.insertDecision({
       tenantKey: attempt.tenantKey,
       id: newId('dec', cryptoImpl),
       subjectHash: attempt.subjectHash,
@@ -268,7 +273,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
     });
   }
 
-  async function bindProviderResult(attempt: AttemptRecord, result: {
+  async function bindProviderResult(tx: VerificationStore, attempt: AttemptRecord, result: {
     providerResourceId: string;
     providerStatus: string;
     canonicalStatus: VerificationCanonicalStatus;
@@ -284,8 +289,8 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       createClaimExpiresAt: null,
       updatedAt: now().toISOString(),
     };
-    await store.updateAttempt(next);
-    await store.insertLineage({
+    await tx.updateAttempt(next);
+    await tx.insertLineage({
       tenantKey: attempt.tenantKey,
       id: newId('lin', cryptoImpl),
       attemptId: attempt.id,
@@ -296,7 +301,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       occurredAt: now().toISOString(),
     });
     for (const linked of result.linkedResources ?? []) {
-      await store.insertLineage({
+      await tx.insertLineage({
         tenantKey: attempt.tenantKey,
         id: newId('lin', cryptoImpl),
         attemptId: attempt.id,
@@ -307,7 +312,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
         occurredAt: linked.occurredAt,
       });
     }
-    await persistDecision(next);
+    await persistDecision(tx, next);
     return next;
   }
 
@@ -383,6 +388,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       ? await store.hashResource(actor.tenantKey, command.resourceType, command.resourceReference)
       : null;
     const existing = await store.getAttemptByIdempotencyKey(actor.tenantKey, command.idempotencyKey);
+    if (existing && existing.subjectHash !== subjectHash) throw new AuthorizationError();
     if (existing?.providerResourceId) {
       return toView(existing);
     }
@@ -426,7 +432,10 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       });
       if (claim.disposition === 'existing' && claim.claim.resultRef) {
         const prior = await tx.getAttempt(actor.tenantKey, claim.claim.resultRef);
-        if (prior) return { kind: 'existing' as const, attempt: prior };
+        if (prior) {
+          if (prior.subjectHash !== subjectHash) throw new AuthorizationError();
+          return { kind: 'existing' as const, attempt: prior };
+        }
       }
       if (claim.disposition === 'existing' && claim.claim.state === 'claimed') {
         throw new ProviderOperationPendingError();
@@ -471,7 +480,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       const bound = await store.transact(async (tx) => {
         const latest = await tx.getAttempt(actor.tenantKey, prepared.attempt.id);
         if (!latest) throw new EngineError('ATTEMPT_NOT_FOUND', 'The verification attempt was lost after provider create.');
-        const next = await bindProviderResult(latest, created);
+        const next = await bindProviderResult(tx, latest, created);
         await tx.completeIdempotency(actor.tenantKey, claimKey, next.id);
         return next;
       });
@@ -690,10 +699,11 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
     if (claim.disposition === 'mismatch') {
       throw new WebhookSecurityIncidentError();
     }
-    if (claim.disposition === 'claimed') {
+    // A same-body redelivery can repair a receipt whose original enqueue was interrupted.
+    if (claim.event.state === 'accepted' || claim.event.state === 'retryable') {
       await queue.enqueue({
         tenantKey: command.tenantKey,
-        id: newId('job', cryptoImpl),
+        id: claim.event.id,
         kind: 'webhook',
         attemptId: null,
         eventId: claim.event.id,
@@ -715,45 +725,59 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
   }
 
   async function processWebhookJob(tenantKey: string, job: JobRecord): Promise<void> {
+    await completeWebhookJob(tenantKey, job);
+  }
+
+  async function completeWebhookJob(tenantKey: string, job: JobRecord): Promise<string> {
     await ready();
-    if (!job.eventId) return;
-    const event = await store.getWebhookEventById(tenantKey, job.eventId);
-    const resourceId = event?.providerResourceId ?? job.providerResourceId;
-    let matched = resourceId
-      ? await store.findAttemptByProviderResource(tenantKey, event?.provider ?? 'test_fake', resourceId)
-      : null;
-    if (!matched && resourceId) {
-      for (const adapter of registry.list()) {
-        matched = await store.findAttemptByProviderResource(tenantKey, adapter.provider, resourceId);
-        if (matched) break;
+    if (!job.leaseId) return 'duplicate';
+    const disposition = await store.transact(async (tx) => {
+      const current = await tx.getJob(tenantKey, job.id);
+      if (!isCurrentLease(current, job.leaseId) || !current.eventId) return 'duplicate';
+      const event = await tx.getWebhookEventById(tenantKey, current.eventId);
+      if (!event) return 'retryable';
+      if (event.state === 'dead_letter') return 'dead_letter';
+      if (event.state === 'completed') return 'completed';
+
+      const matched = await tx.findAttemptByProviderResource(tenantKey, event.provider, event.providerResourceId);
+      if (!matched) return 'retryable';
+
+      const value = event.safeMetadata.canonicalStatus;
+      const canonical = typeof value === 'string' ? value as VerificationCanonicalStatus : matched.canonicalStatus;
+      const nextStatus = applyMonotonicStatus(matched.canonicalStatus, canonical);
+      if (nextStatus !== matched.canonicalStatus) {
+        const updated = {
+          ...matched,
+          canonicalStatus: nextStatus,
+          providerStatus: typeof event.safeMetadata.providerStatus === 'string'
+            ? event.safeMetadata.providerStatus
+            : matched.providerStatus,
+          statusVersion: matched.statusVersion + 1,
+          updatedAt: now().toISOString(),
+        };
+        await tx.updateAttempt(updated);
+        await persistDecision(tx, updated);
       }
+      await tx.settleWebhookEvent(tenantKey, event.id, 'completed');
+      return 'completed';
+    });
+    if (disposition === 'completed') {
+      await queue.complete(tenantKey, job.id, job.leaseId);
+    } else if (disposition !== 'duplicate') {
+      const deadLetter = disposition === 'dead_letter' || job.attemptCount >= (runtime.maxWorkerAttempts ?? 8);
+      await queue.retry(tenantKey, job.id, job.leaseId, {
+        errorCode: disposition === 'dead_letter' ? 'WEBHOOK_SECURITY_INCIDENT' : 'ATTEMPT_NOT_BOUND',
+        retryAfterSeconds: backoffSeconds(job.attemptCount, undefined, runtime.random),
+        deadLetter,
+      });
+      return deadLetter ? 'dead_letter' : 'retryable';
     }
-    if (!matched || !event) {
-      if (job.leaseId) {
-        await queue.retry(tenantKey, job.id, job.leaseId, {
-          errorCode: 'ATTEMPT_NOT_BOUND',
-          retryAfterSeconds: backoffSeconds(job.attemptCount, undefined, runtime.random),
-        });
-      }
-      return;
-    }
-    const canonicalFromEvent = event.safeMetadata.canonicalStatus;
-    const canonical = (
-      typeof canonicalFromEvent === 'string' ? canonicalFromEvent : matched.canonicalStatus
-    ) as VerificationCanonicalStatus;
-    const updated = {
-      ...matched,
-      canonicalStatus: applyMonotonicStatus(matched.canonicalStatus, canonical),
-      providerStatus: typeof event.safeMetadata.providerStatus === 'string'
-        ? event.safeMetadata.providerStatus
-        : matched.providerStatus,
-      statusVersion: matched.statusVersion + 1,
-      updatedAt: now().toISOString(),
-    };
-    await store.updateAttempt(updated);
-    await persistDecision(updated);
-    await store.settleWebhookEvent(tenantKey, event.id, 'completed');
-    if (job.leaseId) await queue.complete(tenantKey, job.id, job.leaseId);
+    return disposition;
+  }
+
+  function isCurrentLease(job: JobRecord | null, leaseId: string | null | undefined): job is JobRecord {
+    return Boolean(leaseId && job?.leaseId === leaseId && job.state === 'processing'
+      && job.leaseExpiresAt && new Date(job.leaseExpiresAt) > now());
   }
 
   async function reconcile(actor: ActorContext, attemptId?: string): Promise<{ reconciled: number }> {
@@ -771,17 +795,24 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
         providerResourceId: attempt.providerResourceId,
         configurationRevision: attempt.configurationRevision,
       });
-      const next = {
-        ...attempt,
-        canonicalStatus: applyMonotonicStatus(attempt.canonicalStatus, snapshot.canonicalStatus),
-        providerStatus: snapshot.providerStatus,
-        normalizedReasonCodes: snapshot.normalizedReasonCodes,
-        statusVersion: attempt.statusVersion + 1,
-        updatedAt: now().toISOString(),
-      };
-      await store.updateAttempt(next);
-      await persistDecision(next);
-      reconciled += 1;
+      const changed = await store.transact(async (tx) => {
+        const latest = await tx.getAttempt(actor.tenantKey, attempt.id);
+        if (!latest || latest.providerResourceId !== attempt.providerResourceId) return false;
+        const status = applyMonotonicStatus(latest.canonicalStatus, snapshot.canonicalStatus);
+        if (status === latest.canonicalStatus) return false;
+        const next = {
+          ...latest,
+          canonicalStatus: status,
+          providerStatus: snapshot.providerStatus,
+          normalizedReasonCodes: snapshot.normalizedReasonCodes,
+          statusVersion: latest.statusVersion + 1,
+          updatedAt: now().toISOString(),
+        };
+        await tx.updateAttempt(next);
+        await persistDecision(tx, next);
+        return true;
+      });
+      if (changed) reconciled += 1;
     }
     await audit(actor, 'reconcile', 'attempt', attemptId ?? null, 'reconciled', { count: reconciled });
     return { reconciled };
@@ -831,13 +862,17 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
     });
   }
 
-  async function processWorkerJob(actor: ActorContext, jobOrRef: JobRecord | { id: string }): Promise<{ processed: boolean; disposition: string }> {
+  async function processWorkerJob(actor: ActorContext, jobOrRef: JobRecord | { id: string; leaseId?: string }): Promise<{ processed: boolean; disposition: string }> {
     await ready();
-    const job = 'kind' in jobOrRef ? jobOrRef : await store.getJob(actor.tenantKey, jobOrRef.id);
-    if (!job) throw new EngineError('ATTEMPT_NOT_FOUND', 'The worker job was not found.');
-    await authorize(actor, 'process_webhook', { type: 'job', id: job.id });
+    await authorize(actor, 'process_webhook', { type: 'job', id: jobOrRef.id });
+    const job = await store.getJob(actor.tenantKey, jobOrRef.id);
+    const leaseId = jobOrRef.leaseId === undefined ? job?.leaseId : jobOrRef.leaseId;
+    if (!job || !isCurrentLease(job, leaseId)) return { processed: false, disposition: 'duplicate' };
     try {
-      if (job.kind === 'webhook') await processWebhookJob(actor.tenantKey, job);
+      if (job.kind === 'webhook') {
+        const disposition = await completeWebhookJob(actor.tenantKey, job);
+        return { processed: disposition !== 'duplicate', disposition };
+      }
       else if (job.kind === 'reconcile') await reconcile(actor, job.attemptId ?? undefined);
       else if (job.kind === 'redact' && job.attemptId) {
         const attempt = await store.getAttempt(actor.tenantKey, job.attemptId);
@@ -855,7 +890,7 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
           }
         }
       }
-      if (job.leaseId && job.kind !== 'webhook') await queue.complete(actor.tenantKey, job.id, job.leaseId);
+      if (job.leaseId) await queue.complete(actor.tenantKey, job.id, job.leaseId);
       return { processed: true, disposition: 'completed' };
     } catch (error) {
       const safe = toSafeProviderFailure(error);
@@ -981,47 +1016,59 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
   async function decideReview(actor: ActorContext, command: ReviewDecideCommand) {
     await ready();
     await authorize(actor, 'review', { type: 'proposal', id: command.proposalId });
-    const proposal = await store.getManualDecisionProposal(actor.tenantKey, command.proposalId);
-    if (!proposal) throw new EngineError('ATTEMPT_NOT_FOUND', 'The manual decision proposal was not found.');
-    if (proposal.proposedByActorId === actor.actorId) {
-      throw new EngineError('GOVERNANCE_TWO_ACTOR', 'The proposer cannot approve their own manual decision.');
-    }
-    if (command.transition === 'deny') {
-      await store.saveManualDecisionProposal({ ...proposal, status: 'rejected', approvedByActorId: actor.actorId });
-      await audit(actor, 'review.decide', 'manual_decision_proposal', proposal.id, 'rejected');
-      return { status: 'rejected' };
-    }
-    const attempt = await loadAttempt(actor, proposal.attemptId);
-    await store.saveManualDecisionProposal({ ...proposal, status: 'approved', approvedByActorId: actor.actorId });
-    if (proposal.proposedStatus === 'verified') {
-      await store.insertDecision({
-        tenantKey: actor.tenantKey,
-        id: newId('dec', cryptoImpl),
-        subjectHash: attempt.subjectHash,
-        packageCode: attempt.packageCode,
-        attemptId: attempt.id,
-        status: 'verified',
-        source: 'manual',
-        policyVersion: proposal.policyVersion,
-        reasonCodes: [command.reason],
-        effectiveAt: now().toISOString(),
-        expiresAt: proposal.expiresAt,
-        revokedAt: null,
-        proposerActorId: proposal.proposedByActorId,
-        approverActorId: actor.actorId,
-        createdAt: now().toISOString(),
-      });
-    }
-    if (proposal.proposedStatus === 'declined' || proposal.proposedStatus === 'revoked') {
-      const nextStatus = proposal.proposedStatus === 'declined' ? 'declined' : attempt.canonicalStatus;
-      await store.updateAttempt({
-        ...attempt,
-        canonicalStatus: applyMonotonicStatus(attempt.canonicalStatus, nextStatus),
-        updatedAt: now().toISOString(),
-      });
-    }
-    await audit(actor, 'review.decide', 'manual_decision_proposal', proposal.id, 'approved');
-    return { status: 'approved' };
+    const status = await store.transact(async (tx) => {
+      const proposal = await tx.getManualDecisionProposal(actor.tenantKey, command.proposalId);
+      if (!proposal) throw new EngineError('ATTEMPT_NOT_FOUND', 'The manual decision proposal was not found.');
+      if (proposal.proposedByActorId === actor.actorId) {
+        throw new EngineError('GOVERNANCE_TWO_ACTOR', 'The proposer cannot approve their own manual decision.');
+      }
+      if (proposal.status !== 'proposed') return proposal.status;
+      const reviewCase = proposal.reviewCaseId ? await tx.getReviewCase(actor.tenantKey, proposal.reviewCaseId) : null;
+      const status = command.transition === 'deny' ? 'rejected' : 'approved';
+      if (status === 'approved') {
+        const attempt = await tx.getAttempt(actor.tenantKey, proposal.attemptId);
+        if (!attempt) throw new EngineError('ATTEMPT_NOT_FOUND', 'The verification attempt was not found.');
+        const at = now().toISOString();
+        if (proposal.expiresAt && new Date(proposal.expiresAt) <= now()) {
+          throw new EngineError('INVALID_TRANSITION', 'The proposed manual decision has expired.');
+        }
+        if (proposal.proposedStatus === 'verified') {
+          if (attempt.canonicalStatus === 'redacted') {
+            throw new EngineError('INVALID_TRANSITION', 'A redacted attempt cannot be approved.');
+          }
+          await tx.insertDecision({
+            tenantKey: actor.tenantKey,
+            id: newId('dec', cryptoImpl),
+            subjectHash: attempt.subjectHash,
+            packageCode: attempt.packageCode,
+            attemptId: attempt.id,
+            status: 'verified',
+            source: 'manual',
+            policyVersion: proposal.policyVersion,
+            reasonCodes: [command.reason],
+            effectiveAt: at,
+            expiresAt: proposal.expiresAt,
+            revokedAt: null,
+            proposerActorId: proposal.proposedByActorId,
+            approverActorId: actor.actorId,
+            createdAt: at,
+          });
+        }
+        if (proposal.proposedStatus === 'verified' || proposal.proposedStatus === 'declined') {
+          const next = applyMonotonicStatus(attempt.canonicalStatus, proposal.proposedStatus);
+          if (next !== attempt.canonicalStatus) {
+            await tx.updateAttempt({ ...attempt, canonicalStatus: next, statusVersion: attempt.statusVersion + 1, updatedAt: at });
+          }
+        }
+      }
+      await tx.saveManualDecisionProposal({ ...proposal, status, approvedByActorId: actor.actorId });
+      if (reviewCase) {
+        await tx.saveReviewCase({ ...reviewCase, status: status === 'approved' ? 'approved' : 'denied', updatedAt: now().toISOString() });
+      }
+      return status;
+    });
+    await audit(actor, 'review.decide', 'manual_decision_proposal', command.proposalId, status);
+    return { status };
   }
 
   async function transitionCase(actor: ActorContext, command: ReviewCaseTransitionCommand) {
@@ -1123,6 +1170,16 @@ export function createVerificationPlatform(input: CreateVerificationPlatformInpu
       await ready();
       await authorize(actor, 'admin.attempts', { type: 'tenant' });
       return store.listAttempts(actor.tenantKey);
+    },
+    async reviewSnapshot(actor: ActorContext) {
+      await ready();
+      await authorize(actor, 'review', { type: 'tenant' });
+      const [appeals, proposals, policies] = await Promise.all([
+        store.listAppeals(actor.tenantKey),
+        store.listManualDecisionProposals(actor.tenantKey),
+        store.listPolicyVersions(actor.tenantKey),
+      ]);
+      return { appeals, proposals, policies };
     },
     async audit(actor: ActorContext) {
       await ready();

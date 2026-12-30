@@ -26,6 +26,7 @@
     "version-packages": "changeset version",
     "release:verify": "node scripts/release-verify.mjs",
     "pack:inspect": "node scripts/pack-inspect.mjs",
+    "pack:consumer": "node scripts/verify-packed-consumer.mjs",
     "sbom": "node scripts/generate-sbom.mjs",
     "boundaries": "node scripts/check-package-boundaries.mjs",
     "coverage": "node scripts/check-coverage.mjs",
@@ -53,10 +54,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/splitintech/verification-adapter-sdk.git"
+    "url": "git+https://github.com/splitintech/chan-ka-kui.git"
   },
   "bugs": {
-    "url": "https://github.com/splitintech/verification-adapter-sdk/issues"
+    "url": "https://github.com/splitintech/chan-ka-kui/issues"
   },
-  "homepage": "https://github.com/splitintech/verification-adapter-sdk#readme"
+  "homepage": "https://github.com/splitintech/chan-ka-kui#readme"
 }

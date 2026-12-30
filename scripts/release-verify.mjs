@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(fileURLToPath(new URL('..', import.meta.url)));
 const expectedVersion = '0.1.0-beta.1';
+const repository = 'https://github.com/splitintech/chan-ka-kui';
 const failures = [];
 
 const npmrc = readFileSync(join(root, '.npmrc'), 'utf8');
@@ -41,6 +42,12 @@ for (const name of readdirSync(packagesDir)) {
     failures.push(`${pkg.name} version is ${pkg.version}, expected ${expectedVersion}.`);
   }
   if (pkg.license !== 'MIT') failures.push(`${pkg.name} must be MIT.`);
+  if (pkg.repository?.url !== `git+${repository}.git` || pkg.repository.directory !== `packages/${name}`) {
+    failures.push(`${pkg.name} must point to its package directory in ${repository} for npm provenance.`);
+  }
+  if (pkg.bugs?.url !== `${repository}/issues` || pkg.homepage !== `${repository}/tree/main/packages/${name}#readme`) {
+    failures.push(`${pkg.name} must use the canonical GitHub issues and package homepage URLs.`);
+  }
 }
 
 const examplesDir = join(root, 'examples');

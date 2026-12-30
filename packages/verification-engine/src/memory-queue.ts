@@ -14,9 +14,7 @@ export function createMemoryQueue(store: VerificationStore, options: { random?: 
     },
     async complete(tenantKey, jobId, leaseId) {
       const job = await store.getJob(tenantKey, jobId);
-      if (!job || job.leaseId !== leaseId) {
-        throw new EngineError('OPERATION_PENDING', 'The queue lease is no longer valid.');
-      }
+      if (!job || job.leaseId !== leaseId) return;
       await store.updateJob({
         ...job,
         state: job.kind === 'redact' ? 'redacted' : 'completed',

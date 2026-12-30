@@ -1,6 +1,6 @@
 # Standalone migration
 
-Canonical repository: https://github.com/splitintech/verification-adapter-sdk
+Canonical repository: https://github.com/splitintech/chan-ka-kui
 
 The product was extracted from `splitintech/open-internal-tools` commit `f5ec32bc4d050bfbd3f01ecc53569038eb9ce308`. Its folder is now the repository root. Relevant history, authors, tests, examples, assets and required shared release tooling were retained. Filtered commit IDs differ; [commit-map.txt](migration/commit-map.txt) maps original IDs to the rewritten history. Original signed tags remain in the hub; no rewritten tag claims the original signature.
 

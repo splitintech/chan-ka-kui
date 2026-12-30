@@ -62,6 +62,9 @@ export async function selectRoute(input: {
   const cohort = await cohortBucket(input.tenantKey, input.subjectHash);
   const routes = (await input.store.listActiveRoutes(input.tenantKey, input.environment))
     .filter((route) => route.packageCode === input.packageCode)
+    // Earlier installations could auto-seed a vendor after it was imported.
+    // Vendor profiles require an explicitly governed route for new cases.
+    .filter((route) => route.environment !== 'sandbox' || route.provider === 'test_fake' || route.proposedByActorId !== 'system:seed')
     .filter((route) => route.countryCode === null || route.countryCode === input.countryCode)
     .filter((route) => cohort >= route.cohortMin && cohort <= route.cohortMax)
     .filter((route) => !route.windowStart || route.windowStart <= now.toISOString())

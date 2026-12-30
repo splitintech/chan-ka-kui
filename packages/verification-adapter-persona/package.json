@@ -4,10 +4,10 @@
   "description": "Official Persona adapter for the Universal Open-Source Verification Adapter SDK. Human IDV, KYB, associated people, and ownership review.",
   "license": "MIT",
   "author": "SplitInTech, @ojchavan",
-  "homepage": "https://github.com/splitintech/verification-adapter-sdk/tree/main/packages/verification-adapter-persona#readme",
+  "homepage": "https://github.com/splitintech/chan-ka-kui/tree/main/packages/verification-adapter-persona#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/splitintech/verification-adapter-sdk.git",
+    "url": "git+https://github.com/splitintech/chan-ka-kui.git",
     "directory": "packages/verification-adapter-persona"
   },
   "type": "module",
@@ -65,6 +65,6 @@
     "vitest": "^3.2.4"
   },
   "bugs": {
-    "url": "https://github.com/splitintech/verification-adapter-sdk/issues"
+    "url": "https://github.com/splitintech/chan-ka-kui/issues"
   }
 }

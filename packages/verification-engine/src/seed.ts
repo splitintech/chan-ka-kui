@@ -49,7 +49,14 @@ export async function seedSandboxExamples(
       createdAt: now,
       updatedAt: now,
     });
-    const configId = `cfg_sandbox_${adapter.provider}`;
+    if (adapter.environment !== 'sandbox' || adapter.provider !== 'test_fake') continue;
+
+    // 002_seed.sql and older engine-only installations used different IDs
+    // for the first fake-provider revision. Keep either existing binding.
+    const revision = (await store.listConfigurationRevisions(tenantKey)).find((row) => (
+      row.provider === adapter.provider && row.environment === 'sandbox' && row.revision === 1
+    ));
+    const configId = revision?.id ?? 'cfg_sandbox_example';
     if (!await store.getConfigurationRevision(tenantKey, configId)) {
       await store.saveConfigurationRevision({
         tenantKey,
@@ -65,7 +72,6 @@ export async function seedSandboxExamples(
         createdAt: now,
       });
     }
-    if (adapter.environment !== 'sandbox') continue;
     for (const packageCode of adapter.manifest.supportedPackages) {
       const routeId = `rte_sandbox_${adapter.provider}_${packageCode}`.replace(/[^a-z0-9_]/g, '_');
       if (await store.getRoute(tenantKey, routeId)) continue;

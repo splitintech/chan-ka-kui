@@ -4,10 +4,10 @@
   "description": "PostgreSQL persistence for the self-hosted verification engine (schema verification).",
   "license": "MIT",
   "author": "SplitInTech, @ojchavan",
-  "homepage": "https://github.com/splitintech/verification-adapter-sdk/tree/main/packages/verification-postgres#readme",
+  "homepage": "https://github.com/splitintech/chan-ka-kui/tree/main/packages/verification-postgres#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/splitintech/verification-adapter-sdk.git",
+    "url": "git+https://github.com/splitintech/chan-ka-kui.git",
     "directory": "packages/verification-postgres"
   },
   "type": "module",
@@ -61,6 +61,6 @@
     "vitest": "^3.2.4"
   },
   "bugs": {
-    "url": "https://github.com/splitintech/verification-adapter-sdk/issues"
+    "url": "https://github.com/splitintech/chan-ka-kui/issues"
   }
 }

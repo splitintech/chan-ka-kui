@@ -140,10 +140,28 @@ export function createEngineServerPlatform(platform: VerificationPlatform): Veri
       },
       async attempts(actor): Promise<AdminAttemptsSnapshot> {
         const payload = await mapEngine(() => platform.admin.attempts(actor));
-        return { generatedAt: nowIso(), attempts: asRecords(payload) };
+        const attempts = asRecords(payload).map((row) => ({
+          ...row,
+          package_code: row.packageCode ?? row.package_code,
+          status: row.canonicalStatus ?? row.status,
+        }));
+        return { generatedAt: nowIso(), attempts };
       },
-      async review(_actor): Promise<AdminReviewSnapshot> {
-        return { generatedAt: nowIso(), appeals: [], manualExceptions: [], policyVersions: [] };
+      async review(actor): Promise<AdminReviewSnapshot> {
+        const snapshot = await mapEngine(async () => platform.admin.reviewSnapshot?.(actor));
+        return {
+          generatedAt: nowIso(),
+          appeals: (snapshot?.appeals ?? []).map((row) => ({ id: row.id, status: row.status, reason_code: row.reason })),
+          manualExceptions: (snapshot?.proposals ?? []).map((row) => ({
+            id: row.id,
+            attemptId: row.attemptId,
+            decision: row.proposedStatus,
+            status: row.status,
+            proposedBy: row.proposedByActorId,
+            expiresAt: row.expiresAt,
+          })),
+          policyVersions: (snapshot?.policies ?? []).map((row) => ({ id: row.id, version: row.version, lifecycle: row.lifecycle })),
+        };
       },
       async mutateReview(actor, input) {
         const requestId = input.requestId;
@@ -156,10 +174,14 @@ export function createEngineServerPlatform(platform: VerificationPlatform): Veri
           return flatten(result);
         }
         if (input.operation === 'propose_manual_exception' && requestId) {
+          if (input.expiresAt && !Number.isFinite(Date.parse(input.expiresAt))) {
+            throw new VerificationHttpError(400, 'INVALID_REQUEST', 'Manual decision expiry is invalid.');
+          }
           const result = await mapEngine(() => platform.review.propose(actor, {
             attemptId: requestId,
             proposedStatus: 'verified',
             reason: input.reasonCode ?? 'proposed',
+            expiresAt: input.expiresAt,
           }));
           return flatten(result);
         }
@@ -208,7 +230,7 @@ export function createEngineServerPlatform(platform: VerificationPlatform): Veri
         };
       },
       async process(actor, input) {
-        const result = await mapEngine(() => platform.workers.process(actor, { id: input.jobId }));
+        const result = await mapEngine(() => platform.workers.process(actor, { id: input.jobId, leaseId: input.leaseId }));
         return { processed: result.processed, disposition: result.disposition as WorkerProcessResult['disposition'] };
       },
     },

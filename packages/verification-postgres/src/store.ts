@@ -36,10 +36,22 @@ function first<T>(rows: T[]): T | null {
 }
 
 export function createPostgresStore(executor: SqlExecutor, options: PostgresStoreOptions): VerificationStore {
+  return makeStore(executor, options);
+}
+
+// A pg Pool exposes totalCount and returns a checked-out connection from connect().
+type TransactionPool = SqlExecutor & { connect(): Promise<SqlExecutor & { release(): void }> };
+
+function isPool(executor: SqlExecutor): executor is TransactionPool {
+  return 'totalCount' in executor && 'connect' in executor && typeof executor.connect === 'function';
+}
+
+function makeStore(executor: SqlExecutor, options: PostgresStoreOptions, inTransaction = false): VerificationStore {
   if (!options.hashSecret) {
     throw new Error('createPostgresStore requires an injected HMAC hash secret.');
   }
   const now = options.now ?? (() => new Date());
+  const lock = inTransaction ? ' FOR UPDATE' : '';
 
   const store: VerificationStore = {
     now,
@@ -50,14 +62,21 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
       return hmacSha256Hex(options.hashSecret, `resource:${tenantKey}:${resourceType}:${resourceReference}`);
     },
     async transact(fn) {
-      await executor.query('BEGIN');
+      if (inTransaction) return fn(store);
+      const connection = isPool(executor) ? await executor.connect() : null;
+      const client = connection ?? executor;
       try {
-        const result = await fn(store);
-        await executor.query('COMMIT');
-        return result;
-      } catch (error) {
-        await executor.query('ROLLBACK');
-        throw error;
+        await client.query('BEGIN');
+        try {
+          const result = await fn(makeStore(client, options, true));
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+      } finally {
+        connection?.release();
       }
     },
     async getTenant(tenantKey) {
@@ -282,7 +301,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
     },
     async getAttempt(tenantKey, attemptId) {
       const result = await executor.query(
-        'SELECT * FROM verification.attempts WHERE tenant_key = $1 AND id = $2',
+        'SELECT * FROM verification.attempts WHERE tenant_key = $1 AND id = $2' + lock,
         [tenantKey, attemptId],
       );
       return mapAttempt(first(result.rows));
@@ -297,7 +316,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
     async findAttemptByProviderResource(tenantKey, provider, providerResourceId) {
       const result = await executor.query(
         `SELECT * FROM verification.attempts
-         WHERE tenant_key = $1 AND provider = $2 AND provider_resource_id = $3`,
+         WHERE tenant_key = $1 AND provider = $2 AND provider_resource_id = $3${lock}`,
         [tenantKey, provider, providerResourceId],
       );
       return mapAttempt(first(result.rows));
@@ -452,6 +471,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
       return mapIdempotency(first(result.rows));
     },
     async claimWebhookEvent(input) {
+      const eventId = `wh_${globalThis.crypto.randomUUID()}`;
       const inserted = await executor.query(
         `INSERT INTO verification.webhook_events (
            tenant_key, id, provider, provider_event_key, provider_resource_id, event_type,
@@ -460,7 +480,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
          ON CONFLICT (tenant_key, provider, provider_event_key) DO NOTHING
          RETURNING *`,
         [
-          input.tenantKey, `wh_${input.providerEventKey}`.slice(0, 64), input.provider, input.providerEventKey,
+          input.tenantKey, eventId, input.provider, input.providerEventKey,
           input.providerResourceId, input.eventType, input.occurredAt, input.bodySha256, input.safeMetadata, iso(now),
         ],
       );
@@ -473,7 +493,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
       if (!event) {
         return { disposition: 'claimed', event: {
           tenantKey: input.tenantKey,
-          id: `wh_${input.providerEventKey}`.slice(0, 64),
+          id: eventId,
           provider: input.provider,
           providerEventKey: input.providerEventKey,
           providerResourceId: input.providerResourceId,
@@ -506,7 +526,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
     },
     async getWebhookEventById(tenantKey, eventId) {
       const result = await executor.query(
-        'SELECT * FROM verification.webhook_events WHERE tenant_key = $1 AND id = $2',
+        'SELECT * FROM verification.webhook_events WHERE tenant_key = $1 AND id = $2' + lock,
         [tenantKey, eventId],
       );
       return mapWebhook(first(result.rows));
@@ -649,7 +669,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
     },
     async getManualDecisionProposal(tenantKey, id) {
       const result = await executor.query(
-        'SELECT * FROM verification.manual_decision_proposals WHERE tenant_key = $1 AND id = $2',
+        'SELECT * FROM verification.manual_decision_proposals WHERE tenant_key = $1 AND id = $2' + lock,
         [tenantKey, id],
       );
       return mapProposal(first(result.rows));
@@ -746,17 +766,17 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
     },
     async getJob(tenantKey, id) {
       const redaction = await executor.query(
-        'SELECT * FROM verification.redaction_jobs WHERE tenant_key = $1 AND id = $2',
+        'SELECT * FROM verification.redaction_jobs WHERE tenant_key = $1 AND id = $2' + lock,
         [tenantKey, id],
       );
       if (redaction.rows[0]) return mapRedactionJob(redaction.rows[0]);
       const recon = await executor.query(
-        'SELECT * FROM verification.reconciliation_jobs WHERE tenant_key = $1 AND id = $2',
+        'SELECT * FROM verification.reconciliation_jobs WHERE tenant_key = $1 AND id = $2' + lock,
         [tenantKey, id],
       );
       if (recon.rows[0]) return mapReconJob(recon.rows[0]);
       const lease = await executor.query(
-        'SELECT * FROM verification.webhook_leases WHERE tenant_key = $1 AND event_id = $2',
+        'SELECT * FROM verification.webhook_leases WHERE tenant_key = $1 AND event_id = $2' + lock,
         [tenantKey, id],
       );
       return lease.rows[0] ? mapWebhookJob(lease.rows[0]) : null;
@@ -799,7 +819,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
            )
            RETURNING *`,
           [
-            input.tenantKey, input.now.toISOString(), `lease_${input.workerId}`, input.workerId,
+            input.tenantKey, input.now.toISOString(), `lease_${globalThis.crypto.randomUUID()}`, input.workerId,
             new Date(input.now.getTime() + input.leaseSeconds * 1000).toISOString(), input.limit - claimed.length,
           ],
         );
@@ -820,7 +840,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
            )
            RETURNING *`,
           [
-            input.tenantKey, input.now.toISOString(), `lease_${input.workerId}`,
+            input.tenantKey, input.now.toISOString(), `lease_${globalThis.crypto.randomUUID()}`,
             new Date(input.now.getTime() + input.leaseSeconds * 1000).toISOString(), input.limit - claimed.length,
           ],
         );
@@ -841,7 +861,7 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
            )
            RETURNING *`,
           [
-            input.tenantKey, input.now.toISOString(), `lease_${input.workerId}`,
+            input.tenantKey, input.now.toISOString(), `lease_${globalThis.crypto.randomUUID()}`,
             new Date(input.now.getTime() + input.leaseSeconds * 1000).toISOString(), input.limit - claimed.length,
           ],
         );
@@ -856,7 +876,8 @@ export function createPostgresStore(executor: SqlExecutor, options: PostgresStor
         if (job.state === 'completed' || job.state === 'dead_letter') {
           await executor.query(
             `WITH removed AS (DELETE FROM verification.webhook_leases WHERE tenant_key=$1 AND event_id=$2 AND lease_id=$3 RETURNING tenant_key,event_id)
-             UPDATE verification.webhook_events SET state=$4 WHERE (tenant_key,id) IN (SELECT tenant_key,event_id FROM removed)`,
+             UPDATE verification.webhook_events SET state=CASE WHEN state='dead_letter' THEN state ELSE $4 END
+             WHERE (tenant_key,id) IN (SELECT tenant_key,event_id FROM removed)`,
             [job.tenantKey, job.eventId ?? job.id, job.leaseId, job.state],
           );
           return;
