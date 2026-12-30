@@ -80,6 +80,7 @@ let pool = new pg.Pool({ connectionString });
 let secondPool;
 let server;
 let chrome;
+let chromeExit;
 let handler;
 let workerHandler;
 let browserResult;
@@ -243,7 +244,7 @@ try {
   assert.equal((await action('alice')).allowed, false);
 
   if (chromePath) {
-    const childExit = new Promise((resolve, reject) => {
+    chromeExit = new Promise((resolve, reject) => {
       const query = new URLSearchParams({ alice: retry.attemptId, bob: bob.attemptId });
       chrome = spawn(chromePath, ['--headless=new', '--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking',
         `--user-data-dir=${join(process.cwd(), 'chrome-profile')}`, `${origin}/browser?${query}`], { stdio: 'ignore' });
@@ -252,7 +253,7 @@ try {
     });
     const abort = new AbortController();
     try {
-      const proof = await Promise.race([browserReported, childExit,
+      const proof = await Promise.race([browserReported, chromeExit,
         delay(45_000, { error: 'Browser fixture did not finish.' }, { signal: abort.signal })]);
       assert.equal(proof.ok, true, proof.error);
     } finally {
@@ -275,5 +276,5 @@ try {
 } finally {
   chrome?.kill();
   server?.close();
-  await Promise.all([pool.end(), secondPool?.end()]);
+  await Promise.all([pool.end(), secondPool?.end(), chromeExit?.catch(() => undefined)]);
 }

@@ -62,5 +62,5 @@ try {
     run(process.execPath, ['host.mjs']);
   }
 } finally {
-  rmSync(consumer, { recursive: true, force: true });
+  rmSync(consumer, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
 }
