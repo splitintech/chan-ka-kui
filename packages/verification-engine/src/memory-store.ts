@@ -441,7 +441,9 @@ export function createMemoryStore(options: MemoryStoreOptions = {}): Verificatio
       return [...audit.values()].filter((row) => row.tenantKey === tenantKey).map(clone);
     },
     async saveJob(job) {
-      jobs.set(k(job.tenantKey, job.id), clone(job));
+      const key = k(job.tenantKey, job.id);
+      if (job.kind === 'webhook' && jobs.has(key)) return;
+      jobs.set(key, clone(job));
     },
     async getJob(tenantKey, id) {
       const row = jobs.get(k(tenantKey, id));

@@ -1,17 +1,16 @@
 # Five-minute quickstart
 
-Self-hosted verification adapters. No telemetry to SplitIn. The United States
-is the first certified market. These are engineering primitives, not a
-compliance certification. See [NOT_COMPLIANCE.md](NOT_COMPLIANCE.md).
+Self-hosted verification adapters. No telemetry to SplitIn. The initial
+provider manifests cover the United States. See [NOT_COMPLIANCE.md](NOT_COMPLIANCE.md).
 
 Working from this unpublished workspace? Use the
 [local walkthrough](quickstart-walkthrough.md) (`npm ci`, build, CLI init,
 `dev --print-only`, conformance). Registry `npm install` is not required.
 
-## 1. Install
+## 1. Install from a published release
 
 ```bash
-npm install @splitin/verification-adapter-sdk @splitin/verification-cli
+npm install @splitin/verification-adapter-sdk@0.1.0-beta.1 @splitin/verification-cli@0.1.0-beta.1
 ```
 
 ## 2. Initialize a sandbox workspace
@@ -57,6 +56,5 @@ The stub serves `com.example.employee_check` in sandbox only.
 
 ## 5. Keep production off
 
-Do not set `productionEnabled` or mount production HTTP routes until you finish
-sandbox certification. Publish `0.1.0-beta.0` first; `1.0.0` after that. See
-[publishing.md](publishing.md).
+Keep `productionEnabled` false and production HTTP routes disabled until the
+host and vendor sandbox certification is complete. See [publishing.md](publishing.md).

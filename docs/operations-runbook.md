@@ -41,3 +41,26 @@ That is a bug. File a security advisory. See [SECURITY.md](SECURITY.md).
 
 Run `npx splitin-verification provider conformance` and the workspace test
 suite. Incomplete adapters must fail with a missing-method diagnostic.
+
+## Qualify a vendor profile
+
+The local quickstart covers PostgreSQL 15 and 16, a synthetic provider, the
+HTTP workers and the exported client and operator console. Keep every real
+profile unavailable to adopters until its operator records live acceptance.
+
+| US profile | Account-owner prerequisites |
+| --- | --- |
+| Stripe Identity `human_idv` | Identity-enabled test account, scoped test key, account ID, matching API version, webhook endpoint and signing secret, approved test session path. |
+| Persona `human_idv` | Approved sandbox environment and API key, pinned IDV inquiry template and version, API version and webhook signing secret. |
+| Persona `associated_person_idv` | Same sandbox prerequisites, approved associated-person inquiry template and version, test association and its required consent. |
+| Persona `business_kyb` | Same sandbox prerequisites, pinned transaction type, workflow ID and version, case template and configured field map, approved synthetic business and all workflow consents. |
+| Persona `ownership_review` | Same sandbox prerequisites, approved ownership case and workflow configuration, synthetic owner relationship and required consent. |
+| Plaid IDV `human_idv` | IDV-enabled sandbox client and secret, approved sandbox template and client name, Link/browser configuration and an authenticated callback validated against Plaid's published verification key. The adapter does not provide cancellation or direct provider redaction. Confirm the approved vendor deletion process and capture its outcome. |
+
+Use a consented vendor test identity or a vendor-issued synthetic resource.
+For each row, capture a redacted case reference, final vendor status, how the
+host handled redelivery and reordering, the retry or review outcome, and
+retention or deletion evidence. The integrated host owner must also verify
+session roles, subject scoping and the supported device/browser configurations
+with the actual vendor presentation. Recorded protocol fixtures are available
+in each adapter test suite.

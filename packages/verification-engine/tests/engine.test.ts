@@ -69,9 +69,8 @@ describe('verification engine', () => {
     for (const route of routes) {
       if (route.provider === 'test_fake') {
         await store.saveRoute({ ...route, lifecycle: 'retired', updatedAt: new Date().toISOString() });
-      }
-      if (route.provider === 'alt_fake') {
-        await store.saveRoute({ ...route, priority: 1, lifecycle: 'active', updatedAt: new Date().toISOString() });
+        await store.saveRoute({ ...route, id: `${route.id}_alt`, provider: 'alt_fake', priority: 1,
+          proposedByActorId: operatorA.actorId, approvedByActorId: operatorB.actorId, updatedAt: new Date().toISOString() });
       }
     }
     const resumed = await platform.resume(userActor, { attemptId: started.attemptId });
@@ -80,6 +79,26 @@ describe('verification engine', () => {
     expect(resumed.manifestDigest).toBe(started.manifestDigest);
     expect(resumed.configurationRevision).toBe(started.configurationRevision);
     expect(resumed.policyVersion).toBe(started.policyVersion);
+  });
+
+  it('keeps a registered vendor unavailable for new cases until a route is governed', async () => {
+    const vendor = createNamedAdapter('vendor_fixture', 'verified');
+    const { platform, store } = createTestPlatform({ adapters: [vendor] });
+    await expect(platform.start(userActor, startCommand)).rejects.toMatchObject({ code: 'NO_ELIGIBLE_ROUTE' });
+    const policy = (await store.getActivePolicy('default', 'sandbox'))!;
+    const now = new Date().toISOString();
+    const route = {
+      tenantKey: 'default', id: 'rte_vendor_fixture', provider: 'vendor_fixture', environment: 'sandbox' as const,
+      packageCode: startCommand.packageCode, countryCode: 'US', requiredCapability: null, priority: 1,
+      cohortMin: 0, cohortMax: 99, windowStart: null, windowEnd: null, allowlistRequired: false,
+      allowlistedSubjectHashes: [], configurationRevisionId: 'cfg_vendor_fixture', policyVersionId: policy.id,
+      lifecycle: 'active' as const, proposedByActorId: 'system:seed', approvedByActorId: 'system:seed-approver',
+      approvedAt: now, activatedAt: now, createdAt: now, updatedAt: now,
+    };
+    await store.saveRoute(route);
+    await expect(platform.start(userActor, startCommand)).rejects.toMatchObject({ code: 'NO_ELIGIBLE_ROUTE' });
+    await store.saveRoute({ ...route, proposedByActorId: operatorA.actorId, approvedByActorId: operatorB.actorId });
+    await expect(platform.start(userActor, startCommand)).resolves.toMatchObject({ provider: 'vendor_fixture', status: 'verified' });
   });
 
   it('requires both runtime production key and two-actor policy', async () => {

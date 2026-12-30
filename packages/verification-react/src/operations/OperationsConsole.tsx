@@ -133,6 +133,9 @@ export function OperationsConsole({ client }: { client: OperationsClient }) {
               <p>{String(row.package_code ?? 'Verification attempt')}</p>
               <p className="siv-copy">{String(row.id)} · {String(row.status)}</p>
               <button type="button" className="siv-button" disabled={Boolean(busy)} onClick={() => void mutate('/v1/admin/reconciliation', { attemptId: row.id }, `reconcile:${row.id}`)}>Reconcile</button>
+              {row.status === 'manual_review_required' && !(snapshot.manualExceptions ?? []).some((proposal) => proposal.attemptId === row.id && proposal.status === 'proposed') ? (
+                <button type="button" className="siv-button" disabled={Boolean(busy)} onClick={() => void mutate('/v1/admin/review', { operation: 'propose_manual_exception', requestId: row.id }, `propose:${row.id}`)}>Propose verification</button>
+              ) : null}
             </article>
           ))}
         </div>
@@ -261,10 +264,10 @@ function ReviewPanel({ snapshot, busy, currentActorId, onMutate }: {
       {(snapshot.manualExceptions ?? []).map((row) => (
         <article key={`exc:${row.id}`} className="siv-record">
           <p>{String(row.decision)} · {String(row.status)}</p>
-          <button type="button" className="siv-button" disabled={Boolean(busy)} onClick={() => void onMutate({ operation: 'approve_manual_exception', requestId: row.id }, `approve-exc:${row.id}`)}>
-            Approve{currentActorId && row.proposedBy === currentActorId ? ' (server will enforce separation of duties)' : ''}
-          </button>
-          <button type="button" className="siv-button" disabled={Boolean(busy)} onClick={() => void onMutate({ operation: 'apply_manual_exception', requestId: row.id }, `apply-exc:${row.id}`)}>Apply decision</button>
+          {row.attemptId ? <p className="siv-copy">{String(row.attemptId)}</p> : null}
+          {row.status === 'proposed' ? (
+            <button type="button" className="siv-button" disabled={Boolean(busy || (currentActorId && row.proposedBy === currentActorId))} onClick={() => void onMutate({ operation: 'approve_manual_exception', requestId: row.id }, `approve-exc:${row.id}`)}>Approve and apply</button>
+          ) : null}
         </article>
       ))}
     </div>

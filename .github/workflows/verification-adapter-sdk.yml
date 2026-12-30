@@ -49,7 +49,7 @@ jobs:
       - run: npm run openapi:check
 
   postgres:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -77,14 +77,17 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - name: Prepare an independent queue regression database
+      - name: Prepare independent queue and workflow databases
         run: |
           node --input-type=module <<'NODE'
           import pg from 'pg';
           import { readFile } from 'node:fs/promises';
           const admin = new pg.Client({ connectionString: 'postgres://postgres:postgres@localhost:5432/verification' });
           await admin.connect();
-          try { await admin.query('CREATE DATABASE verification_queue'); }
+          try {
+            await admin.query('CREATE DATABASE verification_queue');
+            await admin.query('CREATE DATABASE verification_workflow');
+          }
           finally { await admin.end(); }
           const queue = new pg.Client({ connectionString: 'postgres://postgres:postgres@localhost:5432/verification_queue' });
           await queue.connect();
@@ -98,6 +101,13 @@ jobs:
         env:
           VERIFICATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/verification
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/verification_queue
+      - run: npm run build
+      - name: Run the installed packages on PostgreSQL and Chrome
+        env:
+          VERIFICATION_WORKFLOW_DATABASE_URL: postgres://postgres:postgres@localhost:5432/verification_workflow
+        run: |
+          export VERIFICATION_CHROME="$(command -v google-chrome)"
+          npm run pack:consumer
 
   coverage:
     runs-on: ubuntu-latest
